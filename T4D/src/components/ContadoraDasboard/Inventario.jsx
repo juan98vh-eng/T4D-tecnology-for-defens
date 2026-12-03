@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { notificar, alerta } from "../../utils/alertas";
 import { Eye, Package, X, Plus, Filter, Search } from "lucide-react";
 import { supabase } from "../../supabase/SupabaseClient";
 
@@ -158,7 +159,7 @@ function Inventario() {
 
   const crearProducto = async () => {
     if (!formNuevo.nombre_producto.trim()) {
-      alert("El nombre del producto es obligatorio.");
+      notificar.aviso("Falta información", "El nombre del producto es obligatorio.");
       return;
     }
     setCreando(true);
@@ -177,7 +178,7 @@ function Inventario() {
     const { data, error } = await supabase.from("productos").insert([payload]).select();
     setCreando(false);
 
-    if (error) { console.error("Error al crear producto:", error); alert("No se pudo crear el producto."); return; }
+    if (error) { console.error("Error al crear producto:", error); alerta({ icon: "error", title: "No se pudo crear el producto", text: "Intenta de nuevo." }); return; }
 
     if (data && data.length > 0) setProductos((prev) => [data[0], ...prev]);
     else recargar();

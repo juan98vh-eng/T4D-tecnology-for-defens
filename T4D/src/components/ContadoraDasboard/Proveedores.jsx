@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { confirmar } from "../../utils/alertas";
 import { supabase } from "../../supabase/SupabaseClient";
 import { Search, Plus, Eye, Pencil, Trash2, Phone, Mail, MapPin, Building2, X, Save, Filter } from "lucide-react";
 
@@ -101,7 +102,7 @@ export default function Proveedores() {
   };
 
   const eliminarProveedor = async (id) => {
-    if (!window.confirm("¿Eliminar proveedor?")) return;
+    if (!(await confirmar({ title: "¿Eliminar proveedor?", confirmText: "Sí, eliminar", peligro: true }))) return;
     const { error } = await supabase.from("proveedores").delete().eq("id_proveedor", id);
     if (error) setError("Error al eliminar: " + error.message);
     else await cargarProveedores();

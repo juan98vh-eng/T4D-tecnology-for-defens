@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { notificar, alerta } from "../../utils/alertas";
 import { supabase } from "../../supabase/SupabaseClient";
 import { Filter, Search, X, Plus } from "lucide-react";
 
@@ -198,11 +199,11 @@ export default function AsignacionTareas() {
     // 1) Bloqueo inmediato contra doble clic / doble submit
     if (enviandoRef.current) return;
 
-    if (!form.vehiculo.trim())                                               return alert("El vehículo es obligatorio.");
-    if (!form.id_mecanico)                                                   return alert("Selecciona el mecánico a asignar.");
-    if (!form.costo || isNaN(Number(form.costo)) || Number(form.costo) <= 0) return alert("Ingresa un costo válido.");
-    if (!form.id_metodo_pago)                                                return alert("Selecciona un método de pago.");
-    if (!form.id_sucursal)                                                   return alert("Selecciona la sucursal.");
+    if (!form.vehiculo.trim())                                               { notificar.aviso("Falta información", "El vehículo es obligatorio."); return; }
+    if (!form.id_mecanico)                                                   { notificar.aviso("Falta información", "Selecciona el mecánico a asignar."); return; }
+    if (!form.costo || isNaN(Number(form.costo)) || Number(form.costo) <= 0) { notificar.aviso("Costo no válido", "Ingresa un costo válido."); return; }
+    if (!form.id_metodo_pago)                                                { notificar.aviso("Falta información", "Selecciona un método de pago."); return; }
+    if (!form.id_sucursal)                                                   { notificar.aviso("Falta información", "Selecciona la sucursal."); return; }
 
     enviandoRef.current = true;
     setGuardando(true);
@@ -228,7 +229,7 @@ export default function AsignacionTareas() {
         .single();
 
       if (errInsert) {
-        alert("Error al guardar: " + errInsert.message);
+        alerta({ icon: "error", title: "No se pudo guardar la asignación", text: errInsert.message });
         return;
       }
 

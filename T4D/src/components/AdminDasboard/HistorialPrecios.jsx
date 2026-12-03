@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { notificar, alerta, confirmar } from "../../utils/alertas";
 import { Filter, Search, Pencil, X, Eye, ToggleLeft } from "lucide-react";
 import {
   obtenerProductosApi,
@@ -107,7 +108,7 @@ export default function HistorialPrecios({ usuario }) {
       setHistorial(Array.isArray(hist) ? hist : []);
       setProductos(Array.isArray(prods) ? prods : []);
     } catch (error) {
-      alert("No se pudo cargar la información. Verifica tu sesión.");
+      notificar.error("No se pudo cargar la información", "Verifica tu sesión.");
     } finally {
       setCargando(false);
     }
@@ -166,9 +167,9 @@ export default function HistorialPrecios({ usuario }) {
     if (!productoSel) return;
     const precio = Number(precioForm);
 
-    if (!precioForm || isNaN(precio) || precio <= 0) { alert("Ingresa un precio válido."); return; }
-    if (precio === Number(productoSel.precio_actual)) { alert("El nuevo precio es igual al precio actual."); return; }
-    if (!motivo.trim()) { alert("El motivo es obligatorio."); return; }
+    if (!precioForm || isNaN(precio) || precio <= 0) { notificar.aviso("Precio no válido", "Ingresa un precio válido."); return; }
+    if (precio === Number(productoSel.precio_actual)) { notificar.aviso("Precio sin cambios", "El nuevo precio es igual al precio actual."); return; }
+    if (!motivo.trim()) { notificar.aviso("Falta el motivo", "El motivo es obligatorio."); return; }
 
     setGuardando(true);
     try {
@@ -177,12 +178,12 @@ export default function HistorialPrecios({ usuario }) {
         motivo: motivo.trim(),
       });
       if (resultado?.error) {
-        alert(resultado.error);
+        alerta({ icon: "error", title: "No se pudo guardar el precio", text: resultado.error });
         setGuardando(false);
         return;
       }
     } catch (error) {
-      alert("No se pudo guardar el precio. Verifica tu conexión o tu sesión.");
+      alerta({ icon: "error", title: "No se pudo guardar el precio", text: "Verifica tu conexión o tu sesión." });
       setGuardando(false);
       return;
     }
@@ -195,12 +196,12 @@ export default function HistorialPrecios({ usuario }) {
   // ── Activar / Desactivar producto — vía API ─────────────────────────────────
   const toggleProducto = async (idProducto, activo) => {
     const accion = activo ? "desactivar" : "activar";
-    if (!window.confirm(`¿Deseas ${accion} este producto en el inventario?`)) return;
+    if (!(await confirmar({ title: `¿Deseas ${accion} este producto?`, text: "El cambio se aplicará en el inventario.", confirmText: `Sí, ${accion}`, peligro: activo }))) return;
     try {
       await cambiarEstadoProductoApi(idProducto, !activo);
       setProductos((prev) => prev.map((p) => p.id_producto === idProducto ? { ...p, activo: !activo } : p));
     } catch (error) {
-      alert("No se pudo cambiar el estado del producto.");
+      notificar.error("No se pudo cambiar el estado del producto");
     }
   };
 

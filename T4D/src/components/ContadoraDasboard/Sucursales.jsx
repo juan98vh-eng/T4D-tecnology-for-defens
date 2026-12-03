@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { alerta, confirmar } from "../../utils/alertas";
 import {
   obtenerSucursalesApi,
   agregarSucursalApi,
@@ -87,17 +88,17 @@ export default function Sucursales() {
       await cargarSucursales();
       cerrar();
     } catch (err) {
-      alert("Error al guardar: " + err.message);
+      alerta({ icon: "error", title: "No se pudo guardar la sucursal", text: err.message });
     }
   };
 
   const eliminarSucursal = async (id) => {
-    if (!window.confirm("¿Eliminar sucursal?")) return;
+    if (!(await confirmar({ title: "¿Eliminar sucursal?", confirmText: "Sí, eliminar", peligro: true }))) return;
     try {
       await eliminarSucursalApi(id);
       await cargarSucursales();
     } catch (err) {
-      alert("Error al eliminar: " + err.message);
+      alerta({ icon: "error", title: "No se pudo eliminar la sucursal", text: err.message });
     }
   };
 

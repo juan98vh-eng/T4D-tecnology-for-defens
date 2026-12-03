@@ -1,4 +1,5 @@
 import { supabase } from "../../supabase/SupabaseClient";
+import { confirmar } from "../../utils/alertas";
 import { useState, useEffect } from "react";
 import {
   UserRound, UserCheck, CalendarDays, MapPin,
@@ -81,7 +82,7 @@ export default function GestionClientes() {
   });
 
   const deleteClient = async (id) => {
-    if (!window.confirm("¿Seguro que deseas eliminar este cliente?")) return;
+    if (!(await confirmar({ title: "¿Eliminar este cliente?", confirmText: "Sí, eliminar", peligro: true }))) return;
     const { error } = await supabase.from("clientes").delete().eq("id_cliente", id);
     if (!error) await obtenerClientes();
   };
