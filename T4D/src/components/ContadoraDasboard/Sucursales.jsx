@@ -29,6 +29,18 @@ const inputStyle = {
 };
 const labelStyle = { fontSize: 12, fontWeight: 600, color: "#374151", display: "block", marginBottom: 4 };
 
+// ─── NORMALIZADORES PARA DETECTAR DUPLICADOS ─────────────────────────────────
+// Deben coincidir con los índices únicos creados en la base de datos.
+const soloDigitos = (v) => (v ?? "").toString().replace(/\D/g, "");
+const normTexto   = (v) => (v ?? "").toString().trim().toLowerCase();
+const limpiar     = (v) => (v ?? "").toString().trim();
+
+// Si el error viene de la base de datos por un valor repetido, lo traduce a algo claro.
+const mensajeError = (err) =>
+  /duplicate|unique|23505|ya existe/i.test(`${err?.code ?? ""} ${err?.message ?? ""}`)
+    ? "Ya existe una sucursal con ese nombre, teléfono o dirección en esa ciudad."
+    : err?.message ?? "Error desconocido";
+
 export default function Sucursales() {
   const [sucursales,     setSucursales]     = useState([]);
   const [busqueda,       setBusqueda]       = useState("");
@@ -67,18 +79,49 @@ export default function Sucursales() {
   const activas   = sucursales.filter((s) => s.activo === 1 || s.activo === true).length;
   const inactivas = sucursales.filter((s) => s.activo === 0 || s.activo === false).length;
 
+  // Devuelve un texto con lo que está repetido, o null si todo es único.
+  // Reglas: nombre único, teléfono único (solo dígitos) y dirección única dentro de la misma ciudad.
+  const campoDuplicado = () => {
+    const otras = sucursales.filter((s) => s.id_sucursal !== sucursalEditar?.id_sucursal);
+
+    const nombre = normTexto(nuevaSucursal.nombre_sucursal);
+    if (nombre && otras.some((s) => normTexto(s.nombre_sucursal) === nombre)) {
+      return "ese nombre";
+    }
+
+    const tel = soloDigitos(nuevaSucursal.telefono);
+    if (tel && otras.some((s) => soloDigitos(s.telefono) === tel)) {
+      return "ese teléfono";
+    }
+
+    const dir = normTexto(nuevaSucursal.direccion);
+    const ciu = normTexto(nuevaSucursal.ciudad);
+    if (dir && ciu && otras.some((s) => normTexto(s.direccion) === dir && normTexto(s.ciudad) === ciu)) {
+      return "esa dirección en esa ciudad";
+    }
+
+    return null;
+  };
+
   const abrirAgregar = () => { setModoEdicion(false); setSucursalEditar(null); setNuevaSucursal(VACIO); setMostrarModal(true); };
   const abrirEditar  = (s) => { setModoEdicion(true); setSucursalEditar(s); setNuevaSucursal(s); setMostrarModal(true); };
   const cerrar       = () => { setMostrarModal(false); setNuevaSucursal(VACIO); };
 
   const guardarSucursal = async (e) => {
     e.preventDefault();
+
+    const dup = campoDuplicado();
+    if (dup) {
+      alerta({ icon: "error", title: "No se pudo guardar la sucursal", text: `Ya existe una sucursal con ${dup}.` });
+      return;
+    }
+
     try {
       const sucursal = {
-        nombre_sucursal: nuevaSucursal.nombre_sucursal,
-        direccion: nuevaSucursal.direccion,
-        ciudad: nuevaSucursal.ciudad,
-        telefono: nuevaSucursal.telefono,
+        nombre_sucursal: limpiar(nuevaSucursal.nombre_sucursal),
+        direccion: limpiar(nuevaSucursal.direccion),
+        ciudad: limpiar(nuevaSucursal.ciudad),
+        telefono: limpiar(nuevaSucursal.telefono),
         horario_apertura: nuevaSucursal.horario_apertura,
         horario_cierre: nuevaSucursal.horario_cierre,
         activo: nuevaSucursal.activo,
@@ -88,7 +131,7 @@ export default function Sucursales() {
       await cargarSucursales();
       cerrar();
     } catch (err) {
-      alerta({ icon: "error", title: "No se pudo guardar la sucursal", text: err.message });
+      alerta({ icon: "error", title: "No se pudo guardar la sucursal", text: mensajeError(err) });
     }
   };
 
