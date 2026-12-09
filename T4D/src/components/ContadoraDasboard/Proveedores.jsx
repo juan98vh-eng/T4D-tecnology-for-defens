@@ -37,6 +37,18 @@ const PROVEEDOR_VACIO = {
   contacto_proveedor: "",
 };
 
+// ─── NORMALIZADORES PARA DETECTAR DUPLICADOS ─────────────────────────────────
+// Deben coincidir con los índices únicos creados en la base de datos.
+const soloDigitos = (v) => (v ?? "").toString().replace(/\D/g, "");
+const normNit     = (v) => (v ?? "").toString().replace(/[.\s]/g, "").split("-")[0];
+const normTexto   = (v) => (v ?? "").toString().trim().toLowerCase();
+const limpiar     = (v) => (v ?? "").toString().trim();
+
+const mensajeError = (accion, err) =>
+  /duplicate|unique|23505/i.test(`${err?.code ?? ""} ${err?.message ?? ""}`)
+    ? "Ya existe un proveedor con ese NIT, teléfono o correo."
+    : `Error al ${accion}: ${err?.message ?? "error desconocido"}`;
+
 export default function Proveedores() {
   const [proveedores,     setProveedores]     = useState([]);
   const [cargando,        setCargando]        = useState(true);
@@ -71,30 +83,56 @@ export default function Proveedores() {
     );
   }, [proveedores, busqueda]);
 
+  // Devuelve el nombre del primer campo repetido, o null si todo es único.
+  const campoDuplicado = () => {
+    const reglas = [
+      ["nit", "NIT", normNit],
+      ["telefono", "teléfono", soloDigitos],
+      ["email", "correo", normTexto],
+    ];
+    for (const [campo, etiqueta, normalizar] of reglas) {
+      const valor = normalizar(nuevoProveedor[campo]);
+      if (!valor) continue;
+      const existe = proveedores.some(
+        (p) => p.id_proveedor !== proveedorEditar?.id_proveedor && normalizar(p[campo]) === valor
+      );
+      if (existe) return etiqueta;
+    }
+    return null;
+  };
+
   const guardarProveedor = async (e) => {
     e.preventDefault();
     setError(null);
+
+    const dup = campoDuplicado();
+    if (dup) {
+      setError(`Ya existe un proveedor con ese ${dup}.`);
+      return;
+    }
+
     const payload = {
-      nit: nuevoProveedor.nit,
-      nombre_proveedor: nuevoProveedor.nombre_proveedor,
-      telefono: nuevoProveedor.telefono,
-      email: nuevoProveedor.email,
-      direccion: nuevoProveedor.direccion,
-      contacto_proveedor: nuevoProveedor.contacto_proveedor,
+      nit: limpiar(nuevoProveedor.nit),
+      nombre_proveedor: limpiar(nuevoProveedor.nombre_proveedor),
+      telefono: limpiar(nuevoProveedor.telefono),
+      email: limpiar(nuevoProveedor.email),
+      direccion: limpiar(nuevoProveedor.direccion),
+      contacto_proveedor: limpiar(nuevoProveedor.contacto_proveedor),
     };
 
     if (modoEdicion) {
       const { error } = await supabase.from("proveedores").update(payload).eq("id_proveedor", proveedorEditar.id_proveedor);
-      if (error) { setError("Error al editar: " + error.message); return; }
+      if (error) { setError(mensajeError("editar", error)); return; }
     } else {
       const { error } = await supabase.from("proveedores").insert([payload]);
-      if (error) { setError("Error al agregar: " + error.message); return; }
+      if (error) { setError(mensajeError("agregar", error)); return; }
     }
     await cargarProveedores();
     cerrarModal();
   };
 
   const editarProveedor = (p) => {
+    setError(null);
     setModoEdicion(true);
     setProveedorEditar(p);
     setNuevoProveedor(p);
@@ -109,6 +147,7 @@ export default function Proveedores() {
   };
 
   const cerrarModal = () => {
+    setError(null);
     setMostrarModal(false);
     setModoEdicion(false);
     setProveedorEditar(null);
@@ -145,7 +184,7 @@ export default function Proveedores() {
         </div>
         <button
           className="btn d-flex align-items-center gap-2 fw-semibold"
-          onClick={() => { setModoEdicion(false); setMostrarModal(true); }}
+          onClick={() => { setError(null); setModoEdicion(false); setMostrarModal(true); }}
           style={{ background: BTN_GRAD, color: "#fff", borderRadius: "8px", padding: "8px 18px 8px 8px", border: "none", boxShadow: "0 3px 12px rgba(140,107,63,0.55)" }}
         >
           <span className="d-flex align-items-center justify-content-center rounded-circle" style={{ width: "24px", height: "24px", backgroundColor: "rgba(255,255,255,0.25)" }}>
@@ -155,7 +194,8 @@ export default function Proveedores() {
         </button>
       </div>
 
-      {error && <div className="alert alert-danger py-2" style={{ fontSize: 13 }}>{error}</div>}
+      {/* Errores de la página (cargar / eliminar). Los de guardar salen dentro del modal. */}
+      {error && !mostrarModal && <div className="alert alert-danger py-2" style={{ fontSize: 13 }}>{error}</div>}
 
       {/* FILTROS */}
       <div className="p-3 rounded-4 shadow-sm mb-4" style={{ background: "#fffdf8", border: `1px solid ${DORADO_CLARO}` }}>
@@ -284,6 +324,7 @@ export default function Proveedores() {
             <h5 className="fw-bold mb-1">{modoEdicion ? "Editar Proveedor" : "Agregar Proveedor"}</h5>
             <div style={{ width: 40, height: 3, background: BTN_GRAD, borderRadius: 10, marginBottom: 20 }} />
             <form onSubmit={guardarProveedor}>
+              {error && <div className="alert alert-danger py-2" style={{ fontSize: 13 }}>{error}</div>}
               {campos.map(([key, label]) => (
                 <div key={key}>
                   <label style={labelStyle}>{label}</label>
