@@ -3,6 +3,11 @@ import { notificar, alerta } from "../../utils/alertas";
 import { Eye, Package, X, Plus, Filter, Search } from "lucide-react";
 import { supabase } from "../../supabase/SupabaseClient";
 
+// Para comparar: el código sin espacios; el nombre sin espacios sobrantes
+const claveCodigo = (t) => (t || "").toLowerCase().replace(/\s/g, "");
+const limpiarNombre = (t) => (t || "").trim().replace(/\s+/g, " ");
+const claveNombre = (t) => limpiarNombre(t).toLowerCase();
+
 function Inventario() {
   const [busqueda,        setBusqueda]        = useState("");
   const [filtroEstado,    setFiltroEstado]    = useState("todos");
@@ -155,31 +160,58 @@ function Inventario() {
   const nombreCategoria = (id) =>
     categorias.find((c) => c.id_categoria == id)?.nombre_categoria || "Sin categoría";
 
+  // Revisa en la base, en este momento, si el producto ya existe entre los activos
+  const productoDuplicado = async (nuevo) => {
+    const { data, error } = await supabase
+      .from("productos")
+      .select("nombre_producto, codigo_barras, id_proveedor")
+      .eq("activo", true);
+    if (error) throw error;
+
+    const codigo = claveCodigo(nuevo.codigo_barras);
+    if (codigo && data.some((p) => claveCodigo(p.codigo_barras) === codigo)) {
+      return "Ya existe un producto con ese código de barras.";
+    }
+    const mismo = data.some((p) =>
+      claveNombre(p.nombre_producto) === claveNombre(nuevo.nombre_producto) &&
+      String(p.id_proveedor ?? "") === String(nuevo.id_proveedor ?? ""));
+    return mismo ? "Ese proveedor ya tiene un producto con ese nombre." : null;
+  };
+
   const crearProducto = async () => {
+    if (creando) return;
     if (!formNuevo.nombre_producto.trim()) { notificar.aviso("Falta información", "El nombre del producto es obligatorio."); return; }
     setCreando(true);
     const payload = {
-      nombre_producto: formNuevo.nombre_producto,
+      nombre_producto: limpiarNombre(formNuevo.nombre_producto),
       activo:          true,
       descripcion:     formNuevo.descripcion  || null,
       precio_actual:   formNuevo.precio_actual || null,
       stock_actual:    formNuevo.stock_actual  || null,
       unidad_medida:   formNuevo.unidad_medida || null,
-      codigo_barras:   formNuevo.codigo_barras || null,
+      codigo_barras:   formNuevo.codigo_barras.trim() || null,
       id_categoria:    formNuevo.id_categoria  ? parseInt(formNuevo.id_categoria) : null,
       id_proveedor:    formNuevo.id_proveedor  ? parseInt(formNuevo.id_proveedor) : null,
     };
 
-    const { data, error } = await supabase.from("productos").insert([payload]).select();
-    setCreando(false);
+    try {
+      const repetido = await productoDuplicado(payload);
+      if (repetido) { notificar.aviso("Producto repetido", repetido); return; }
 
-    if (error) { console.error("Error al crear producto:", error); alerta({ icon: "error", title: "No se pudo crear el producto", text: "Intenta de nuevo." }); return; }
-
-    if (data && data.length > 0) setProductos((prev) => [data[0], ...prev]);
-    else recargar();
+      const { error } = await supabase.from("productos").insert([payload]).select();
+      if (error) throw error;
+    } catch (error) {
+      console.error("Error al crear producto:", error);
+      const yaExiste = /23505|duplicate|unique|duplicad/i.test(`${error?.code || ""} ${error?.message || ""}`);
+      alerta({ icon: "error", title: "No se pudo crear el producto", text: yaExiste ? "Ese producto ya existe." : "Intenta de nuevo." });
+      return;
+    } finally {
+      setCreando(false);
+    }
 
     setFormNuevo({ nombre_producto: "", descripcion: "", precio_actual: "", stock_actual: "", unidad_medida: "", codigo_barras: "", id_categoria: "", id_proveedor: "" });
     setMostrarCrear(false);
+    recargar();
   };
 
   const labelFiltro = { fontSize: "12px", fontWeight: 600, color: DORADO_OSCURO, marginBottom: "4px", display: "block" };

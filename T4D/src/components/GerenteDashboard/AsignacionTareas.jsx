@@ -66,6 +66,16 @@ const fmtCOP   = (v) => v != null && v !== "" ? `$ ${Number(v).toLocaleString("e
 const labelStyle = { display: "block", fontSize: 12, color: "#6b7280", marginBottom: 4, marginTop: 2 };
 const inputStyle = { width: "100%", padding: "9px 10px", marginBottom: 12, borderRadius: 8, border: "1px solid #ddd", fontSize: 13, outline: "none", background: "#fff", color: "#111", fontFamily: "inherit", boxSizing: "border-box" };
 
+// Para comparar vehículos no importan mayúsculas, espacios ni guiones
+const claveVehiculo = (t) => (t || "").toLowerCase().replace(/[\s-]/g, "");
+
+// Fecha de hoy en hora local (AAAA-MM-DD)
+const hoyLocal = () => {
+  const f = new Date();
+  const dos = (n) => String(n).padStart(2, "0");
+  return `${f.getFullYear()}-${dos(f.getMonth() + 1)}-${dos(f.getDate())}`;
+};
+
 export default function AsignacionTareas() {
   const [busqueda,         setBusqueda]         = useState("");
   const [asignaciones,     setAsignaciones]     = useState([]);
@@ -209,6 +219,29 @@ export default function AsignacionTareas() {
     setGuardando(true);
 
     try {
+      // No se permite repetir un trabajo del mismo tipo, para el mismo vehículo, sin finalizar.
+      // Se consulta la base en este momento, no la lista cargada en pantalla.
+      const { data: previas, error: errPrevias } = await supabase
+        .from("asignaciones_tareas")
+        .select("vehiculo, estado, usuarios!fk_mecanico(username)")
+        .eq("tipo_trabajo", form.tipo_trabajo);
+
+      if (errPrevias) {
+        alerta({ icon: "error", title: "No se pudo revisar si ya existe", text: errPrevias.message });
+        return;
+      }
+
+      const repetida = (previas || []).find(
+        (a) => a.estado !== "Finalizada" && claveVehiculo(a.vehiculo) === claveVehiculo(form.vehiculo)
+      );
+      if (repetida) {
+        notificar.aviso(
+          "Asignación repetida",
+          `Ese vehículo ya tiene un trabajo de ${form.tipo_trabajo} sin finalizar${repetida.usuarios?.username ? `, asignado a ${repetida.usuarios.username}` : ""}.`
+        );
+        return;
+      }
+
       // Insert único: una sola asignación, para el mecánico elegido.
       const { data: asignada, error: errInsert } = await supabase
         .from("asignaciones_tareas")
@@ -229,7 +262,13 @@ export default function AsignacionTareas() {
         .single();
 
       if (errInsert) {
-        alerta({ icon: "error", title: "No se pudo guardar la asignación", text: errInsert.message });
+        // Por si la base rechaza un repetido que la página no vio
+        const repetido = /23505|duplicate|unique|duplicad/i.test(`${errInsert.code || ""} ${errInsert.message || ""}`);
+        alerta({
+          icon: "error",
+          title: "No se pudo guardar la asignación",
+          text: repetido ? "Ese vehículo ya tiene un trabajo de ese tipo sin finalizar." : errInsert.message,
+        });
         return;
       }
 
@@ -248,7 +287,7 @@ export default function AsignacionTareas() {
         id_asignacion:       asignada.id_asignacion,
         id_mantenimiento:    null,
         valor:               Number(form.costo),
-        fecha_movimiento:    new Date().toISOString().split("T")[0],
+        fecha_movimiento:    hoyLocal(),
         id_usuario_registro: null,
       }]);
       if (errMov) console.error("Error creando movimiento contable:", errMov.message);

@@ -15,6 +15,13 @@ const ENCABEZADO = "#13202e";
 const TEXTO_ENCABEZADO = "#e7c98a";
 
 // =========================================
+// NORMALIZADORES PARA DETECTAR USUARIOS REPETIDOS
+// Deben coincidir con los índices únicos creados en la base de datos.
+// =========================================
+const normCorreo = (v) => (v ?? "").toString().trim().toLowerCase();
+const normNombre = (v) => (v ?? "").toString().trim().toLowerCase().replace(/\s+/g, " ");
+
+// =========================================
 // COMPONENTE INPUT
 // =========================================
 const Input = ({ label, icon, ...props }) => (
@@ -95,6 +102,31 @@ function RegistroUsuarios() {
     setCargando(true);
 
     try {
+      // CAMBIO: se guardan el correo en minúsculas y el nombre sin espacios sobrantes,
+      // porque el login compara el correo sin distinguir mayúsculas.
+      const correo = form.correo.trim().toLowerCase();
+      const nombre = form.nombre.trim().replace(/\s+/g, " ");
+
+      if (!correo || !nombre) {
+        throw new Error("Completa todos los campos");
+      }
+
+      // PASO 0 — VERIFICAR QUE NO EXISTA YA (correo o nombre de usuario)
+      // Se hace antes de crear nada, para no dejar usuarios a medias.
+      const { data: existentes, error: errExistentes } = await supabase
+        .from("usuarios")
+        .select("email, username");
+
+      if (errExistentes) {
+        throw new Error(`No se pudo verificar si el usuario ya existe: ${errExistentes.message}`);
+      }
+      if ((existentes || []).some((u) => normCorreo(u.email) === normCorreo(correo))) {
+        throw new Error("Este correo ya está registrado en el sistema.");
+      }
+      if ((existentes || []).some((u) => normNombre(u.username) === normNombre(nombre))) {
+        throw new Error("Ya existe un usuario con ese nombre.");
+      }
+
       const codigo = generarCodigo();
 
       // PASO 1 — BUSCAR ID DEL ROL
@@ -110,11 +142,11 @@ function RegistroUsuarios() {
 
       // PASO 2 — CREAR EN SUPABASE AUTH (Email + Password)
       const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: form.correo,
+        email: correo,
         password: form.password,
         options: {
           data: {
-            username: form.nombre,
+            username: nombre,
             rol: form.rol,
           },
         },
@@ -132,8 +164,8 @@ function RegistroUsuarios() {
         .from("usuarios")
         .insert([
           {
-            username: form.nombre,
-            email: form.correo,
+            username: nombre,
+            email: correo,
             auth_id: auth_id,
             codigo: codigo,
             activo: true,
@@ -153,7 +185,7 @@ function RegistroUsuarios() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            email: form.correo,
+            email: correo,
             password: form.password,
             codigo: codigo,
           }),
@@ -167,7 +199,7 @@ function RegistroUsuarios() {
         icon: "success",
         title: "Usuario registrado",
         html: `
-          <p>El usuario <strong>${form.nombre}</strong> fue creado correctamente.</p>
+          <p>El usuario <strong>${nombre}</strong> fue creado correctamente.</p>
           <p>Código de verificación: <strong style="font-size:20px;letter-spacing:4px">${codigo}</strong></p>
           <p style="font-size:12px;color:#6b7280">Se ha intentado enviar un correo. Guarda este código, lo necesitará para iniciar sesión.</p>
         `,
@@ -180,13 +212,16 @@ function RegistroUsuarios() {
       console.error(error);
 
       // Traducción de mensajes de error de Supabase
-      let mensaje = error.message;
+      let mensaje = error.message || "Error desconocido";
       if (mensaje.includes("already registered") || mensaje.includes("User already registered")) {
         mensaje = "Este correo ya está registrado en el sistema.";
       } else if (mensaje.includes("invalid email")) {
         mensaje = "El correo electrónico no es válido.";
       } else if (mensaje.includes("Password should be")) {
         mensaje = "La contraseña debe tener al menos 6 caracteres.";
+      } else if (/23505|duplicate key|unique/i.test(`${error.code ?? ""} ${mensaje}`)) {
+        // CAMBIO: la base de datos rechazó un correo o nombre repetido que la página no alcanzó a ver
+        mensaje = "Ya existe un usuario con ese correo o con ese nombre.";
       }
 
       Swal.fire({ icon: "error", title: "Error al registrar", text: mensaje, confirmButtonColor: DORADO_OSCURO });

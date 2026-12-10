@@ -82,6 +82,10 @@ const hoy = () => new Date().toLocaleDateString("en-CA");
 // Activo = sin fecha de terminación, o con una fecha futura
 const estaActivo = (e) => !e.fecha_terminacion || e.fecha_terminacion > hoy();
 
+// Cédula sin puntos, espacios ni guiones: "1.234.567" y "1234567" son la misma.
+// Debe coincidir con el índice único creado en la base de datos.
+const normCedula = (v) => (v ?? "").toString().replace(/[.\s-]/g, "").toLowerCase();
+
 const EMPLEADO_VACIO = {
   cedula: "",
   nombre_completo: "",
@@ -192,10 +196,31 @@ export default function Empleados({ esAdmin = false }) {
     setForm(EMPLEADO_VACIO);
   };
 
+  // Devuelve al empleado que ya tiene esa cédula (sin contar al que se está editando), o null.
+  // Se revisan TODOS los empleados, también los de contrato terminado, porque la
+  // cédula es única en toda la tabla.
+  const empleadoConEsaCedula = () => {
+    const ced = normCedula(form.cedula);
+    if (!ced) return null;
+    return empleados.find((e) => e.id_empleado !== empleadoId && normCedula(e.cedula) === ced) || null;
+  };
+
   // ── GUARDAR ──────────────────────────────
   const guardarEmpleado = async (ev) => {
     ev.preventDefault();
     setError(null);
+
+    // CAMBIO: no permite una cédula repetida
+    const repetido = empleadoConEsaCedula();
+    if (repetido) {
+      setError(
+        estaActivo(repetido)
+          ? `Ya existe un empleado con esa cédula: ${repetido.nombre_completo}.`
+          : `Ya existe un empleado con esa cédula (${repetido.nombre_completo}, con contrato terminado). Edítalo para reactivarlo en lugar de crear uno nuevo.`
+      );
+      return;
+    }
+
     setGuardando(true);
 
     try {
@@ -216,7 +241,13 @@ export default function Empleados({ esAdmin = false }) {
       await cargarEmpleados();
       cerrarModal();
     } catch (err) {
-      setError((modoEdicion ? "Error al editar: " : "Error al agregar: ") + mensajeError(err));
+      // CAMBIO: si la base rechaza un repetido que la página no alcanzó a ver, el mensaje sale claro
+      const texto = String(mensajeError(err) ?? "");
+      const esRepetido = /23505|duplicate|unique|ya existe/i.test(texto);
+      setError(
+        (modoEdicion ? "Error al editar: " : "Error al agregar: ") +
+          (esRepetido ? "ya existe un empleado con esa cédula." : texto)
+      );
     }
 
     setGuardando(false);

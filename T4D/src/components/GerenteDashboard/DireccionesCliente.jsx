@@ -1,4 +1,5 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { confirmar } from "../../utils/alertas";
 import { supabase } from '../../supabase/SupabaseClient';
 
 // ─── Iconos SVG inline (Tabler style) ────────────────────────────────────────
@@ -390,6 +391,15 @@ function ModalEditarCliente({ cliente, onGuardar, onCerrar }) {
   );
 }
 
+// ─── Validación de duplicados ───────────────────────────────────────────────
+// Para comparar no importan mayúsculas, tildes, espacios, puntos ni comas
+const clave = (t) => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\s.,]/g, "");
+const claveDocumento = (t) => (t || "").toLowerCase().replace(/[\s.-]/g, "");
+const mismaDireccion = (a, b) => clave(a.direccion) === clave(b.direccion) && clave(a.ciudad) === clave(b.ciudad);
+
+// Por si la base rechaza un repetido que la página no vio
+const esRepetido = (error) => /23505|duplicate|unique|duplicad/i.test(`${error?.code || ""} ${error?.message || ""}`);
+
 // ─── Componente principal ────────────────────────────────────────────────────
 function DireccionesCliente() {
   const [clientes, setClientes] = useState([]);
@@ -397,6 +407,7 @@ function DireccionesCliente() {
   const [busqueda, setBusqueda] = useState("");
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState("");
+  const guardandoRef = useRef(false); // evita guardar dos veces con doble clic
 
   const showToast = (msg) => {
     setToast(msg);
@@ -475,6 +486,17 @@ function DireccionesCliente() {
 
   // ── Agregar dirección ────────────────────────────────────────────────────
   const handleGuardarDireccion = useCallback(async (form) => {
+    if (guardandoRef.current) return;
+
+    // Se revisa ANTES de tocar la dirección principal
+    const actuales = clientes.find((c) => c.id === modal.clienteId)?.direcciones || [];
+    if (actuales.some((d) => mismaDireccion(d, form))) {
+      showToast("Este cliente ya tiene esa dirección.");
+      return;
+    }
+
+    guardandoRef.current = true;
+    try {
     if (form.esPrincipal) {
       await supabase
         .from('direcciones_cliente')
@@ -483,20 +505,32 @@ function DireccionesCliente() {
     }
     const { error } = await supabase.from('direcciones_cliente').insert({
       id_cliente: modal.clienteId,
-      direccion: form.direccion,
-      ciudad: form.ciudad,
+      direccion: form.direccion.trim(),
+      ciudad: form.ciudad.trim(),
       barrio: form.barrio,
       indicaciones_entrega: form.indicaciones,
       es_principal: form.esPrincipal,
     });
-    if (error) { showToast("Error al agregar dirección."); return; }
+    if (error) { showToast(esRepetido(error) ? "Este cliente ya tiene esa dirección." : "Error al agregar dirección."); return; }
     showToast("Dirección agregada correctamente.");
     setModal(null);
-    cargarClientes();
-  }, [modal]);
+    await cargarClientes();
+    } finally {
+      guardandoRef.current = false;
+    }
+  }, [modal, clientes]);
 
   // ── Editar dirección ─────────────────────────────────────────────────────
   const handleGuardarEdicionDir = useCallback(async (form) => {
+    const actuales = clientes.find((c) => c.id === modal.clienteId)?.direcciones || [];
+    const original = actuales.find((d) => d.id === modal.dirId);
+    // Solo se revisa si cambió la dirección o la ciudad
+    if (original && !mismaDireccion(original, form) &&
+        actuales.some((d) => d.id !== modal.dirId && mismaDireccion(d, form))) {
+      showToast("Este cliente ya tiene esa dirección.");
+      return;
+    }
+
     if (form.esPrincipal) {
       await supabase
         .from('direcciones_cliente')
@@ -506,21 +540,34 @@ function DireccionesCliente() {
     const { error } = await supabase
       .from('direcciones_cliente')
       .update({
-        direccion: form.direccion,
-        ciudad: form.ciudad,
+        direccion: form.direccion.trim(),
+        ciudad: form.ciudad.trim(),
         barrio: form.barrio,
         indicaciones_entrega: form.indicaciones,
         es_principal: form.esPrincipal,
       })
       .eq('id_direccion', modal.dirId);
-    if (error) { showToast("Error al actualizar dirección."); return; }
+    if (error) { showToast(esRepetido(error) ? "Este cliente ya tiene esa dirección." : "Error al actualizar dirección."); return; }
     showToast("Dirección actualizada.");
     setModal(null);
     cargarClientes();
-  }, [modal]);
+  }, [modal, clientes]);
 
   // ── Editar cliente ───────────────────────────────────────────────────────
   const handleGuardarCliente = useCallback(async (form) => {
+    const original = clientes.find((c) => c.id === modal.clienteId);
+    const numero = claveDocumento(form.numeroDocumento);
+    const cambio = form.tipoDocumento !== original?.tipoDocumento ||
+      numero !== claveDocumento(original?.numeroDocumento);
+    const otro = numero && cambio && clientes.find((c) =>
+      c.id !== modal.clienteId &&
+      c.tipoDocumento === form.tipoDocumento &&
+      claveDocumento(c.numeroDocumento) === numero);
+    if (otro) {
+      showToast(`Ese documento ya es del cliente ${otro.nombre}.`);
+      return;
+    }
+
     const { error } = await supabase
       .from('clientes')
       .update({
@@ -531,11 +578,11 @@ function DireccionesCliente() {
         numero_documento: form.numeroDocumento,
       })
       .eq('id_cliente', modal.clienteId);
-    if (error) { showToast("Error al actualizar cliente."); return; }
+    if (error) { showToast(esRepetido(error) ? "Ya existe un cliente con ese documento." : "Error al actualizar cliente."); return; }
     showToast("Cliente actualizado.");
     setModal(null);
     cargarClientes();
-  }, [modal]);
+  }, [modal, clientes]);
 
   // ── Eliminar dirección ───────────────────────────────────────────────────
   const eliminarDireccion = async (clienteId, dirId) => {
@@ -544,6 +591,7 @@ function DireccionesCliente() {
       showToast("El cliente debe tener al menos una dirección.");
       return;
     }
+    if (!(await confirmar({ title: "¿Eliminar dirección?", text: "Esta acción no se puede deshacer.", confirmText: "Sí, eliminar", peligro: true }))) return;
     const { error } = await supabase
       .from('direcciones_cliente')
       .delete()

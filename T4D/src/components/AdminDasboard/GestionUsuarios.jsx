@@ -17,6 +17,16 @@ const FONDO = "#f7f1e3";
 const ENCABEZADO = "#13202e";
 const TEXTO_ENCABEZADO = "#e7c98a";
 
+// =========================================
+// VALIDACIÓN DE DUPLICADOS
+// =========================================
+// El correo se guarda en minúsculas y sin espacios en los extremos
+const limpiarCorreo = (t) => (t || "").trim().toLowerCase();
+// El nombre se guarda sin espacios sobrantes (se respetan las mayúsculas)
+const limpiarNombre = (t) => (t || "").trim().replace(/\s+/g, " ");
+// Para comparar nombres no importan las mayúsculas
+const claveNombre = (t) => limpiarNombre(t).toLowerCase();
+
 // Inyección dinámica de estilos premium
 const injectStyles = () => {
   if (document.getElementById("gu-styles")) return;
@@ -146,6 +156,9 @@ export default function GestionUsuarios() {
         id: u.id_usuario,
         nombre: u.username || "Usuario sin nombre",
         correo: u.email || "Sin correo",
+        // Valores reales de la base (sin textos de relleno), para editar y comparar
+        username: u.username || "",
+        email: u.email || "",
         rol: u.roles?.nombre_rol || "Sin rol",
         activo: !!u.activo,
         iniciales: u.username
@@ -162,21 +175,59 @@ export default function GestionUsuarios() {
   };
 
   // =========================================
+  // REVISAR EL FORMULARIO DE EDICIÓN
+  // Devuelve el mensaje de error, o null si todo está bien
+  // =========================================
+  const revisarEdicion = (original, nuevo) => {
+    if (!nuevo.username || !nuevo.email) return "El nombre y el correo son obligatorios";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nuevo.email)) return "El correo no es válido";
+
+    const otros = usuarios.filter((x) => x.id !== original.id);
+
+    // Solo se revisa lo que cambió, para no bloquear a usuarios que ya estaban repetidos
+    if (nuevo.email !== limpiarCorreo(original.email) &&
+        otros.some((x) => limpiarCorreo(x.email) === nuevo.email)) {
+      return "Ya existe otro usuario con ese correo";
+    }
+    if (claveNombre(nuevo.username) !== claveNombre(original.username) &&
+        otros.some((x) => claveNombre(x.username) === claveNombre(nuevo.username))) {
+      return "Ya existe otro usuario con ese nombre";
+    }
+    return null;
+  };
+
+  // =========================================
   // EDITAR USUARIO — ahora usa el API
   // =========================================
   const editarUsuario = async (u) => {
     const { value } = await Swal.fire({
       title: "Editar usuario",
       html: `
-        <input id="swal-nombre" class="swal2-input" placeholder="Nombre" value="${u.nombre}" style="border-radius:10px"/>
-        <input id="swal-correo" class="swal2-input" placeholder="Correo" value="${u.correo}" style="border-radius:10px"/>
+        <input id="swal-nombre" class="swal2-input" placeholder="Nombre" style="border-radius:10px"/>
+        <input id="swal-correo" class="swal2-input" placeholder="Correo" style="border-radius:10px"/>
       `,
       confirmButtonColor: DORADO_OSCURO,
+      confirmButtonText: "Guardar",
+      showCancelButton: true,
+      cancelButtonText: "Cancelar",
       focusConfirm: false,
-      preConfirm: () => ({
-        username: document.getElementById("swal-nombre").value,
-        email: document.getElementById("swal-correo").value,
-      }),
+      // Los valores se asignan aquí para que las comillas en un nombre no rompan el formulario
+      didOpen: () => {
+        document.getElementById("swal-nombre").value = u.username;
+        document.getElementById("swal-correo").value = u.email;
+      },
+      preConfirm: () => {
+        const datos = {
+          username: limpiarNombre(document.getElementById("swal-nombre").value),
+          email: limpiarCorreo(document.getElementById("swal-correo").value),
+        };
+        const error = revisarEdicion(u, datos);
+        if (error) {
+          Swal.showValidationMessage(error);
+          return false;
+        }
+        return datos;
+      },
     });
     if (!value) return;
 
@@ -185,7 +236,16 @@ export default function GestionUsuarios() {
       Swal.fire({ icon: "success", title: "Actualizado", timer: 1400, showConfirmButton: false });
       cargarUsuarios();
     } catch (err) {
-      Swal.fire({ icon: "error", title: "Error", text: "No se pudo actualizar", confirmButtonColor: DORADO_OSCURO });
+      console.error(err);
+      // Por si la base rechaza un repetido que la página no vio
+      const detalle = `${err?.code || ""} ${err?.message || ""} ${JSON.stringify(err?.response?.data || "")}`;
+      const repetido = /23505|duplicate|unique|duplicad/i.test(detalle);
+      Swal.fire({
+        icon: "error",
+        title: "Error",
+        text: repetido ? "Ya existe un usuario con ese correo o con ese nombre" : "No se pudo actualizar",
+        confirmButtonColor: DORADO_OSCURO,
+      });
     }
   };
 

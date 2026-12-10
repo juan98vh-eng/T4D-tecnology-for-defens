@@ -41,6 +41,13 @@ const obtenerToken = () => {
 
 const MAX_MB = 5;
 
+// ─── NORMALIZADORES PARA DETECTAR PRODUCTOS REPETIDOS ───────────────────────
+// Deben coincidir con los índices únicos creados en la base de datos.
+const normNombre      = (v) => (v ?? "").toString().trim().toLowerCase().replace(/\s+/g, " ");
+const normCodigo      = (v) => (v ?? "").toString().toLowerCase().replace(/\s/g, "");
+const claveProveedor  = (v) => (v === null || v === undefined || v === "" ? "" : String(v));
+const esDuplicado     = (error) => /23505|duplicate|unique/i.test(`${error?.code ?? ""} ${error?.message ?? ""}`);
+
 // CAMBIO: se indica explicitamente que FK usar entre productos y usuarios.
 // Asi PostgREST no devuelve PGRST201 aunque haya mas de una relacion o
 // el cache del esquema este desactualizado.
@@ -161,6 +168,36 @@ function Inventario({ usuario }) {
       .order("nombre_proveedor");
     if (error) { logError("Error al cargar proveedores:", error); return; }
     setProveedores(data || []);
+  };
+
+  // =====================================================
+  // PRODUCTOS REPETIDOS
+  // Reglas: el código de barras no puede repetirse, y el nombre no puede
+  // repetirse para el mismo proveedor (dos proveedores distintos sí pueden
+  // vender un producto con el mismo nombre). Solo cuentan productos activos.
+  // Devuelve un texto con el motivo, o null si todo es único.
+  // =====================================================
+  const productoDuplicado = ({ nombre, codigo, idProveedor, idExcluir }) => {
+    const otros = productos.filter((p) => p.id_producto !== idExcluir);
+
+    const cod = normCodigo(codigo);
+    if (cod && otros.some((p) => normCodigo(p.codigo_barras) === cod)) {
+      return "Ya existe un producto con ese código de barras.";
+    }
+
+    const nom = normNombre(nombre);
+    if (
+      nom &&
+      otros.some(
+        (p) =>
+          normNombre(p.nombre_producto) === nom &&
+          claveProveedor(p.id_proveedor) === claveProveedor(idProveedor)
+      )
+    ) {
+      return "Ya existe un producto con ese nombre para el mismo proveedor.";
+    }
+
+    return null;
   };
 
   // =====================================================
@@ -320,6 +357,15 @@ function Inventario({ usuario }) {
 
   const guardarEdicion = async () => {
     if (!editarProducto) return;
+
+    // CAMBIO: no permite que el nombre quede repetido para el mismo proveedor
+    const dup = productoDuplicado({
+      nombre:      formEdit.nombre_producto,
+      idProveedor: formEdit.id_proveedor,
+      idExcluir:   editarProducto.id_producto,
+    });
+    if (dup) { notificar.aviso("Producto repetido", dup); return; }
+
     setGuardando(true);
 
     // 1. Si eligió una imagen nueva, súbela primero
@@ -336,7 +382,7 @@ function Inventario({ usuario }) {
     }
 
     const cambios = {
-      nombre_producto: formEdit.nombre_producto,
+      nombre_producto: (formEdit.nombre_producto || "").trim(),
       descripcion:     formEdit.descripcion,
       stock_actual:    formEdit.stock_actual,
       unidad_medida:   formEdit.unidad_medida,
@@ -353,7 +399,13 @@ function Inventario({ usuario }) {
 
     if (error) {
       logError("Error al actualizar producto:", error);
-      alerta({ icon: "error", title: "No se pudo guardar el producto", text: `${error.code}: ${error.message}` });
+      alerta({
+        icon: "error",
+        title: "No se pudo guardar el producto",
+        text: esDuplicado(error)
+          ? "Ya existe un producto con ese nombre para el mismo proveedor."
+          : `${error.code}: ${error.message}`,
+      });
       setGuardando(false);
       return;
     }
@@ -435,6 +487,15 @@ function Inventario({ usuario }) {
 
   const crearProducto = async () => {
     if (!formNuevo.nombre_producto.trim()) { notificar.aviso("Falta información", "El nombre del producto es obligatorio."); return; }
+
+    // CAMBIO: revisa repetidos ANTES de subir la imagen, para no dejar archivos huérfanos en Cloudinary
+    const dup = productoDuplicado({
+      nombre:      formNuevo.nombre_producto,
+      codigo:      formNuevo.codigo_barras,
+      idProveedor: formNuevo.id_proveedor,
+    });
+    if (dup) { notificar.aviso("Producto repetido", dup); return; }
+
     setCreando(true);
 
     // 1. Subir la imagen (si eligió una)
@@ -457,13 +518,13 @@ function Inventario({ usuario }) {
     }
 
     const payload = {
-      nombre_producto: formNuevo.nombre_producto,
+      nombre_producto: formNuevo.nombre_producto.trim(),
       activo:          true,
       descripcion:     formNuevo.descripcion  || null,
       precio_actual:   formNuevo.precio_actual || null,
       stock_actual:    formNuevo.stock_actual  || null,
       unidad_medida:   formNuevo.unidad_medida || null,
-      codigo_barras:   formNuevo.codigo_barras || null,
+      codigo_barras:   (formNuevo.codigo_barras || "").trim() || null,
       id_categoria:    formNuevo.id_categoria  ? parseInt(formNuevo.id_categoria) : null,
       id_proveedor:    formNuevo.id_proveedor  ? parseInt(formNuevo.id_proveedor) : null,
       id_usuario:      idUsuario,
@@ -479,7 +540,13 @@ function Inventario({ usuario }) {
 
     if (error) {
       logError("Error al crear producto:", error);
-      alerta({ icon: "error", title: "No se pudo crear el producto", text: `${error.code}: ${error.message}` });
+      alerta({
+        icon: "error",
+        title: "No se pudo crear el producto",
+        text: esDuplicado(error)
+          ? "Ya existe un producto con ese código de barras, o con ese nombre para el mismo proveedor."
+          : `${error.code}: ${error.message}`,
+      });
       return;
     }
 

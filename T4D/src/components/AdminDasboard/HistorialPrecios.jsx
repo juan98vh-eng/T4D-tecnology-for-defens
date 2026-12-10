@@ -45,9 +45,20 @@ function calcDiff(anterior, nuevo) {
   return `${diff > 0 ? "+" : "-"}$ ${Math.abs(diff).toLocaleString("es-CO")}`;
 }
 
+// Una fecha sin hora ("2026-12-10") se toma como hora local, no UTC
+const aFecha = (t) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? `${t}T00:00:00` : t);
+
+// Día local en formato AAAA-MM-DD, el mismo que entrega el filtro de fecha
+const diaLocal = (t) => {
+  if (!t) return "";
+  const f = aFecha(t);
+  const dos = (n) => String(n).padStart(2, "0");
+  return `${f.getFullYear()}-${dos(f.getMonth() + 1)}-${dos(f.getDate())}`;
+};
+
 function formatFecha(datetime) {
   if (!datetime) return "—";
-  const fecha = new Date(datetime);
+  const fecha = aFecha(datetime);
   const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
   return `${fecha.getDate()} de ${meses[fecha.getMonth()]} de ${fecha.getFullYear()}`;
 }
@@ -127,7 +138,7 @@ export default function HistorialPrecios({ usuario }) {
         String(h.id_historial).includes(q) ||
         h.motivo?.toLowerCase().includes(q) ||
         nombre.toLowerCase().includes(q);
-      const matchF = !fecha || h.fecha_cambio?.startsWith(fecha);
+      const matchF = !fecha || diaLocal(h.fecha_cambio) === fecha;
       return matchQ && matchF;
     });
   }, [historial, busqueda, fecha, productosMap]);
@@ -173,6 +184,17 @@ export default function HistorialPrecios({ usuario }) {
 
     setGuardando(true);
     try {
+      // Antes de guardar, revisa que nadie haya cambiado el precio mientras tanto
+      const frescos = await obtenerProductosApi();
+      const actual = Array.isArray(frescos) && frescos.find((p) => p.id_producto === productoSel.id_producto);
+      if (actual && Number(actual.precio_actual) !== Number(productoSel.precio_actual)) {
+        setProductos(frescos);
+        setProductoSel(actual);
+        notificar.aviso("El precio ya había cambiado", `Ahora es ${fmt(actual.precio_actual)}. Revisa antes de guardar.`);
+        setGuardando(false);
+        return;
+      }
+
       const resultado = await editarProductoApi(productoSel.id_producto, {
         precio_nuevo: precio,
         motivo: motivo.trim(),

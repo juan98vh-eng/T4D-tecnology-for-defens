@@ -17,6 +17,16 @@ const ENCABEZADO    = "#13202e";
 const TEXTO_ENC     = "#e7c98a";
 const BTN_GRAD      = "linear-gradient(135deg, #c9941f, #8c6b3f)";
 
+// ─── VALIDACIÓN DE DUPLICADOS ────────────────────────────────────────────────
+const limpiar = (t) => (t || "").trim().replace(/\s+/g, " ");
+const clave   = (t) => limpiar(t).toLowerCase();
+
+// Por si la base rechaza un repetido que la página no vio
+const mensajeError = (error, porDefecto) =>
+  /23505|duplicate|unique|duplicad/i.test(`${error?.code || ""} ${error?.message || error || ""} ${JSON.stringify(error?.response?.data || "")}`)
+    ? "Ya existe una categoría con ese nombre"
+    : porDefecto;
+
 function GestionCategorias() {
   const [busqueda, setBusqueda] = useState("");
   const [categorias, setCategorias] = useState([]);
@@ -45,32 +55,62 @@ function GestionCategorias() {
     }
   };
 
-  const nuevaCategoria = async () => {
-    const { value: formValues } = await Swal.fire({
-      title: "Nueva Categoría",
+  // Formulario de crear y editar. "original" es null al crear.
+  const formularioCategoria = async (original) => {
+    const { value } = await Swal.fire({
+      title: original ? "Editar Categoría" : "Nueva Categoría",
       html: `
         <input id="swal-nombre" class="swal2-input" placeholder="Nombre de categoría" />
         <input id="swal-descripcion" class="swal2-input" placeholder="Descripción" />
       `,
       focusConfirm: false,
-      confirmButtonText: "Crear",
+      confirmButtonText: original ? "Guardar" : "Crear",
       confirmButtonColor: DORADO_OSCURO,
-      preConfirm: () => ({
-        nombre: document.getElementById("swal-nombre").value,
-        descripcion: document.getElementById("swal-descripcion").value,
-      }),
-    });
+      showCancelButton: true,
+      cancelButtonText: "Cancelar",
+      // Los valores se asignan aquí para que las comillas no rompan el formulario
+      didOpen: () => {
+        document.getElementById("swal-nombre").value = original?.nombre || "";
+        document.getElementById("swal-descripcion").value = original?.descripcion || "";
+      },
+      preConfirm: () => {
+        const nombre = limpiar(document.getElementById("swal-nombre").value);
+        const descripcion = limpiar(document.getElementById("swal-descripcion").value);
 
+        if (!nombre) {
+          Swal.showValidationMessage("El nombre es obligatorio");
+          return false;
+        }
+        // Al editar, solo se revisa si el nombre cambió
+        const cambio = !original || clave(nombre) !== clave(original.nombre);
+        if (cambio && categorias.some((c) => c.activo && c.id !== original?.id && clave(c.nombre) === clave(nombre))) {
+          Swal.showValidationMessage("Ya existe una categoría con ese nombre");
+          return false;
+        }
+        return { nombre, descripcion };
+      },
+    });
+    return value;
+  };
+
+  const nuevaCategoria = async () => {
+    const formValues = await formularioCategoria(null);
     if (!formValues) return;
 
-    const resultado = await agregarCategoriaApi({
-      nombre_categoria: formValues.nombre,
-      descripcion: formValues.descripcion,
-      activo: true,
-    });
+    const porDefecto = "No se pudo crear la categoría";
+    try {
+      const resultado = await agregarCategoriaApi({
+        nombre_categoria: formValues.nombre,
+        descripcion: formValues.descripcion,
+        activo: true,
+      });
 
-    if (resultado?.error) {
-      Swal.fire("Error", "No se pudo crear la categoría", "error");
+      if (resultado?.error) {
+        Swal.fire("Error", mensajeError(resultado.error, porDefecto), "error");
+        return;
+      }
+    } catch (error) {
+      Swal.fire("Error", mensajeError(error, porDefecto), "error");
       return;
     }
     Swal.fire("Creada", "Categoría creada correctamente", "success");
@@ -78,29 +118,22 @@ function GestionCategorias() {
   };
 
   const editarCategoria = async (categoria) => {
-    const { value: formValues } = await Swal.fire({
-      title: "Editar Categoría",
-      html: `
-        <input id="swal-nombre" class="swal2-input" placeholder="Nombre" value="${categoria.nombre}" />
-        <input id="swal-descripcion" class="swal2-input" placeholder="Descripción" value="${categoria.descripcion}" />
-      `,
-      focusConfirm: false,
-      confirmButtonColor: DORADO_OSCURO,
-      preConfirm: () => ({
-        nombre: document.getElementById("swal-nombre").value,
-        descripcion: document.getElementById("swal-descripcion").value,
-      }),
-    });
-
+    const formValues = await formularioCategoria(categoria);
     if (!formValues) return;
 
-    const resultado = await editarCategoriaApi(categoria.id, {
-      nombre_categoria: formValues.nombre,
-      descripcion: formValues.descripcion,
-    });
+    const porDefecto = "No se pudo actualizar la categoría";
+    try {
+      const resultado = await editarCategoriaApi(categoria.id, {
+        nombre_categoria: formValues.nombre,
+        descripcion: formValues.descripcion,
+      });
 
-    if (resultado?.error) {
-      Swal.fire("Error", "No se pudo actualizar la categoría", "error");
+      if (resultado?.error) {
+        Swal.fire("Error", mensajeError(resultado.error, porDefecto), "error");
+        return;
+      }
+    } catch (error) {
+      Swal.fire("Error", mensajeError(error, porDefecto), "error");
       return;
     }
     Swal.fire("Actualizada", "Categoría actualizada correctamente", "success");
@@ -130,7 +163,7 @@ function GestionCategorias() {
   };
 
   const normalizar = (texto) =>
-    texto?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    (texto || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
   const filtradas = categorias.filter((c) => {
     const texto = normalizar(busqueda);
